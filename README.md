@@ -1,0 +1,36 @@
+# Modesty - GTA VI Censorship Mod
+
+**v0.22 | GTA VI story mode | Windows x64 | ViceHook 0.16.0**
+
+Modesty draws a blur or censorship bars over nudists, club dancers and female characters in GTA VI story mode. The three groups have separate settings, so Lucia can be left alone while other women stay blurred.
+
+## Installation
+
+1. Install [ViceHook](https://github.com/0x000NULL/vicehook) separately and enable its overlay.
+2. Download the [release ZIP](https://github.com/KingofKFCJamal/Modesty-GTA6/releases/latest) and copy Modesty.asi and Modesty.ini into the mods folder beside ViceHook.dll. Keep your existing INI when upgrading.
+
+## Settings
+
+Each key in Modesty.ini accepts `blur`, `bars` or `none`.
+
+| Key | Applies to |
+| --- | --- |
+| State | Nudists and the dancers at the strip club and Nine1Nine. |
+| Women | All other female pedestrians. |
+| Lucia | Lucia, including when playable. |
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| [ | Cycle INI settings, blur, off and bars. |
+| ] | Hold for full-screen cover while the game is focused. |
+| Insert | Reload plugins after changing settings. |
+
+Nothing is drawn on the pause menu or the map. Blur never falls back to bars, and a mask that would overlap another app's window is skipped.
+
+## Building and testing
+
+Run build.cmd with Visual Studio x64 C++ tools to run the tests and build build/Modesty.asi against the ViceHook SDK. Set VICEHOOK_SDK to the SDK folder if it is not beside this project. See the [notes](README.txt) for how detection and blur behave.
+
+This is a screen overlay, not a model change. Coverage depends on the scene, and fast camera turns can briefly outrun the masks. There is no guarantee of complete coverage.
