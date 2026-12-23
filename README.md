@@ -41,3 +41,4 @@ This is a screen overlay, not a model change. Coverage depends on the scene, and
 ## Image Dump
 
 <img width="2560" height="1440" alt="vodka_xdkxACtc1s" src="https://github.com/user-attachments/assets/8232b90c-5fa4-4aae-be1a-ad62d459dbff" />
+<img width="2560" height="1440" alt="vodka_FTNXm5ZUuZ" src="https://github.com/user-attachments/assets/18fa6dc6-b924-45eb-971e-e86109ee1b64" />
