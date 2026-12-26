@@ -5,6 +5,7 @@
 #include <vector>
 #include "HudVisibility.h"
 #include "Filter.h"
+#include "Sight.h"
 static constexpr uint64_t models[]={
 #include "Models.inc"
 };
@@ -36,8 +37,8 @@ static void updateCamera(){
   next=GetTickCount64()+6000;char s[200];sprintf_s(s,"Cam18 eye=%.3f %.3f %.3f rot=%.4f %.4f %.4f fov=%.2f",eye.x,eye.y,eye.z,rot.x,rot.y,rot.z,f);logLine(s);
  }
 }
-bool project(Vector3 v,Point& p){
- if(!focal||fabsf(rot.z)>6.3f||fabsf(rot.x)>1.7f)return GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(v,Any(p.x),Any(p.y))&&*p.x>=0&&*p.x<=1&&*p.y>=0&&*p.y<=1;
+bool project(Vector3 v,Point& p,bool wide=false){
+ if(!focal||fabsf(rot.z)>6.3f||fabsf(rot.x)>1.7f)return GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(v,Any(p.x),Any(p.y))&&(wide||(*p.x>=0&&*p.x<=1&&*p.y>=0&&*p.y<=1));
  float dx=v.x-eye.x,dy=v.y-eye.y,dz=v.z-eye.z;
  float x=dx*cosf(rot.z)+dy*sinf(rot.z),y=dy*cosf(rot.z)-dx*sinf(rot.z);
  float depth=y*cosf(rot.x)+dz*sinf(rot.x);
@@ -45,7 +46,7 @@ bool project(Vector3 v,Point& p){
  float up=dz*cosf(rot.x)-y*sinf(rot.x);
  *p.x=.5f+(x*cosf(rot.y)-up*sinf(rot.y))*focal/(ratio*depth);
  *p.y=.5f-(up*cosf(rot.y)+x*sinf(rot.y))*focal/depth;
- return *p.x>-.15f&&*p.x<1.15f&&*p.y>-.15f&&*p.y<1.15f;
+ return wide||(*p.x>-.15f&&*p.x<1.15f&&*p.y>-.15f&&*p.y<1.15f);
 }
 static unsigned hashName(const char* name){
  unsigned h=0;for(;*name;name++){h+=*name;h+=h<<10;h^=h>>6;}
@@ -83,6 +84,60 @@ static bool skeleton(Ped p,Sample& s,Vector3 base,Vector3& a,Vector3& b){
  s.boneA=-1;s.retry=now+1200;return false;
 }
 
+// ---- What the camera can reach ---------------------------------------------------------------
+// A mask is drawn only for the parts of a body the camera can see, so a character behind a wall,
+// a door or a counter does not paint bars across it. The probe is the synchronous line test the
+// payphones plugin uses on this build: flags 17 are the map and its objects, doors included,
+// and neither peds nor vehicles, so bodies do not block each other and a car in the way does not
+// hide someone in view. Option flags 1|2 let glass and see-through surfaces pass the line. A
+// part is asked at the bone and at points around it, so a pole, railing edge or small prop
+// crossing the bone does not hide a part that is otherwise in view. Sight.h keeps each answer a
+// moment.
+constexpr int sightFlags=17,sightOptions=3;
+static Sights<Ped,Vector3,maxPatches> sight;
+static unsigned sightLines,sightReports,sightMicros;
+static bool diagUsed,debugMarks;
+static bool probeLine(Ped target,Vector3 to,Entity* what,Vector3* where){
+ ++sightLines;
+ alignas(16) int hit[4]{};alignas(16) Vector3 pt[4]{},normal[4]{};alignas(16) Entity obj[4]{};
+ static LARGE_INTEGER rate{};if(!rate.QuadPart)QueryPerformanceFrequency(&rate);
+ LARGE_INTEGER clock{};QueryPerformanceCounter(&clock);auto began=clock.QuadPart;
+ auto ray=SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(eye,to,sightFlags,Ped{},sightOptions);
+ auto status=ray>0?SHAPETEST::GET_SHAPE_TEST_RESULT(ray,Any(hit),Any(pt),Any(normal),Any(obj),FALSE):0;
+ QueryPerformanceCounter(&clock);sightMicros+=unsigned((clock.QuadPart-began)*1000000i64/rate.QuadPart);
+ if(ray<=0)return !ENTITY::IS_ENTITY_OCCLUDED(target);
+ bool wall=status==2&&hit[0];
+ bool body=wall&&obj[0].valid()&&ENTITY::DOES_ENTITY_EXIST(obj[0])&&ENTITY::IS_ENTITY_A_PED(obj[0]);
+ if(what){
+  *what=wall&&!body?obj[0]:Entity{};
+  if(where)*where=wall?pt[0]:to;
+ }
+ // A body in the way is no wall: it would mean the flags read otherwise than they do here, and
+ // hiding every mask would be the worse mistake.
+ return !wall||body;
+}
+static bool clearLine(Ped target,int part,Vector3 to){
+ Entity what{};Vector3 where{};
+ if(probeLine(target,to,&what,&where))return true;
+ float rx=cosf(rot.z),ry=sinf(rot.z);
+ static constexpr float around[4][2]={{-.16f,0.f},{.16f,0.f},{0.f,.12f},{0.f,-.12f}};
+ for(auto& o:around){
+  Vector3 at{to.x+rx*o[0],to.y+ry*o[0],to.z+o[1]};
+  if(probeLine(target,at,nullptr,nullptr))return true;
+ }
+ if(sightReports<24){
+  ++sightReports;const char* kind="map";
+  if(what.valid()&&ENTITY::DOES_ENTITY_EXIST(what))kind=ENTITY::IS_ENTITY_AN_OBJECT(what)?"object":"entity";
+  char msg[170];sprintf_s(msg,"Line23 model=%016llX part=%d hit=%s far=%.2f near=%.2f flag=%d",vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull,target),part,kind,sep(eye,to),sep(eye,where),!!ENTITY::IS_ENTITY_OCCLUDED(target));logLine(msg);
+ }
+ return false;
+}
+// Without the probe the game's own occluded flag stands in, as it always did.
+static bool seen(Ped p,int part,Vector3 at){
+ static bool ready=false,asked=false;
+ if(!asked){asked=true;ready=nativeExists(0x5CE1AA79C886F927ull)!=FALSE;}
+ return ready?sight.seen(p,part,at,GetTickCount64(),moved,clearLine):!ENTITY::IS_ENTITY_OCCLUDED(p);
+}
 void cover(Ped p,Mode mode,Sample& cache,Target* track=nullptr){
  bool trace=track&&track->dancer;
  if(trace)++track->frames;
@@ -95,9 +150,7 @@ void cover(Ped p,Mode mode,Sample& cache,Target* track=nullptr){
  if(!project(v,center)){
   if(!pose||(!project(hip,center)&&!project(chest,center))){if(trace)++track->off;return;}
  }
- if(ENTITY::IS_ENTITY_OCCLUDED(p)){++hidden;if(trace)++track->hidden;return;}
  auto tick=GetTickCount64();
- if(track)track->focus=tick;
  float x=*center.x,y=*center.y;
  float aspect=float(client.right-client.left)/std::max<LONG>(1,client.bottom-client.top);
  if(aspect<.2f)return;
@@ -120,18 +173,59 @@ void cover(Ped p,Mode mode,Sample& cache,Target* track=nullptr){
  float width=r*1.38f/aspect;
  float top=r*1.4f,bottom=r*1.31f;
  Point pa,pb;
- if(pose&&project(hip,pa)&&project(chest,pb)){
+ bool bones=pose&&project(hip,pa)&&project(chest,pb);
+ if(bones){
   cx=(*pa.x+*pb.x)*.5f;cy=(*pa.y+*pb.y)*.5f;
   width=fabsf(*pa.x-*pb.x)*.5f+1.1f*r/aspect;
   top=bottom=fabsf(*pa.y-*pb.y)*.5f+.87f*r;
  }
  float l=std::max(0.f,cx-width),t=std::max(0.f,cy-top);
  float w=std::min(1.f,cx+width)-l,h=std::min(1.f,cy+bottom)-t;
- if(w>0&&h>0&&!visibleArea(l,t,w,h)){if(trace)++track->blocked;return;}
+ // The player is never asked: the camera keeps its line and cuts walls away.
+ int parts=Both;
+ if(track){
+  parts=pose?(seen(p,0,chest)?Chest:0)|(seen(p,1,hip)?Hips:0):(seen(p,0,v)?Both:0);
+  if(trace&&parts!=Both)++track->hidden;
+  if(!parts){++hidden;return;}
+  track->focus=tick;
+ }
+ // The lower bar follows the body's projected feet, so pitching or yawing the camera moves the
+ // covered area with the character instead of leaving the legs at the old fixed height.
+ float barFloor=-1.f;
+ if(mode==Bars&&(parts&Hips)){
+  Vector3 floorBase=pose?hip:v;
+  auto floorProbe=[&](float dx,float dy,float dz){
+   Point pt;Vector3 q=floorBase;q.x+=dx;q.y+=dy;q.z+=dz;
+   if(project(q,pt,true))barFloor=std::max(barFloor,*pt.y);
+  };
+  if(pose){
+   floorProbe(0,0,-.35f);floorProbe(0,0,-.65f);floorProbe(0,0,-.95f);
+   floorProbe(.20f,0,-.65f);floorProbe(-.20f,0,-.65f);floorProbe(0,.20f,-.65f);floorProbe(0,-.20f,-.65f);
+  }else{
+   floorProbe(0,0,-.55f);floorProbe(0,0,-.85f);floorProbe(0,0,-1.05f);
+   floorProbe(.20f,0,-.55f);floorProbe(-.20f,0,-.55f);floorProbe(0,.20f,-.55f);floorProbe(0,-.20f,-.55f);
+  }
+  if(barFloor>=0)barFloor=std::min(1.f,barFloor+(client.bottom>client.top?5.f/(client.bottom-client.top):.005f));
+ }
+ float coverH=h;
+ if(barFloor>t)coverH=barFloor-t;
+ if(w>0&&h>0&&!visibleArea(l,t,w,coverH)){if(trace)++track->blocked;return;}
  if(w>0&&h>0){
-  Mode result=renderMask(mode,cache,l,t,w,h);
+  Mode result=renderMask(mode,cache,l,t,w,h,parts,mode==Bars?barFloor:-1.f);
   if(result!=None){++drawn;if(trace)++track->covered;}else{++waiting;if(trace)++track->waiting;}
   if(result==Blur)++blurred;
+  if(diagnostic&&!diagUsed){
+   diagUsed=true;Point mine{},theirs{},a{},b{};Vector3 mark=pose?chest:v;bool mineOk=project(mark,mine);
+   bool nativeOk=GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(mark,Any(theirs.x),Any(theirs.y))!=FALSE;
+   project(hip,a);project(chest,b);
+   char msg[230];sprintf_s(msg,"Mask23 box=%.0fx%.0f px r=%.4f bones=%.4f native-mine=%.1f %.1f px ok=%d %d",w*(client.right-client.left),h*(client.bottom-client.top),r,pose?hypotf((*a.x-*b.x)*ratio,*a.y-*b.y):0.f,(*theirs.x-*mine.x)*(client.right-client.left),(*theirs.y-*mine.y)*(client.bottom-client.top),mineOk,nativeOk);logLine(msg);
+  }
+  // Debug=1: the mask's outline, a red line at the chest bone and a green one at the pelvis.
+  if(debugMarks){
+   float px=1.f/std::max<LONG>(1,client.right-client.left),py=1.f/std::max<LONG>(1,client.bottom-client.top);
+   drawRect(l,t,w,py,0xFFFFFFFF);drawRect(l,t+h-py,w,py,0xFFFFFFFF);drawRect(l,t,px,h,0xFFFFFFFF);drawRect(l+w-px,t,px,h,0xFFFFFFFF);
+   if(bones){drawRect(l,*pb.y-py,w,py*2,0xFF3030FF);drawRect(l,*pa.y-py,w,py*2,0x30FF30FF);}
+  }
  }
 }
 Mode classify(Ped p,const Modes& modes,bool* dancer=nullptr,bool* listed=nullptr){
@@ -152,10 +246,10 @@ void run(){
  bool suppressed=false;
  static Sample playerSample;
  std::vector<Target> list;list.reserve(maxPatches);
- auto ini=settings(); Modes config{readMode(ini),readMode(ini,L"Women",None),readMode(ini,L"Lucia",None)}; int cycle=0; bool prev=false;
+ auto ini=settings(); Modes config{readMode(ini),readMode(ini,L"Women",None),readMode(ini,L"Lucia",None)}; lower=readShare(ini,L"Lower",0.f); debugMarks=GetPrivateProfileIntW(L"Modesty",L"Debug",0,ini.c_str())!=0; int cycle=0; bool prev=false;
  unsigned i=0,frame=0;
  ULONGLONG msg=GetTickCount64()+3000;
- logLine("Modesty experimental 0.22 Lite loaded");
+ logLine("Modesty experimental 0.23 Lite loaded");
  for(;;){
   scriptWait(0);
   auto now=GetTickCount64();
@@ -168,7 +262,7 @@ void run(){
     playerSample=Sample{};
     for(auto& t:list)t.sample=Sample{};
     msg=0;
-    logLine("Modesty 0.22 rendering suspended");
+    logLine("Modesty 0.23 rendering suspended");
    }
    prev=held(VK_OEM_4);
    continue;
@@ -176,7 +270,7 @@ void run(){
   if(suppressed){
    suppressed=false;
    sampleEnabled.store(true);
-   logLine("Modesty 0.22 gameplay resumed");
+   logLine("Modesty 0.23 gameplay resumed");
   }
   DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
   bool focused=pid==GetCurrentProcessId();
@@ -185,23 +279,24 @@ void run(){
   bool key=focused&&held(VK_OEM_4);
   static ULONGLONG report=0;
   if(now>=report){
-   char buf[260];sprintf_s(buf,"Modesty 0.22 cycle=%d nearby=%u matched=%u list=%u masks=%u blurred=%u skeleton=%u waiting=%u hidden=%u",cycle,nearby,matched,(unsigned)list.size(),drawn,blurred,tracked,waiting,hidden);
+   char buf[260];sprintf_s(buf,"Modesty 0.23 cycle=%d nearby=%u matched=%u list=%u masks=%u blurred=%u skeleton=%u waiting=%u hidden=%u lines=%u shut=%u probe=%uus",cycle,nearby,matched,(unsigned)list.size(),drawn,blurred,tracked,waiting,hidden,sightLines,sight.shut,sightMicros);
    logLine(buf);
    for(auto& t:list)if(t.dancer&&t.frames){
     sprintf_s(buf,"Modesty dancer #%u frames=%u outside=%u hidden=%u blocked=%u waiting=%u drawn=%u",t.id,t.frames,t.off,t.hidden,t.blocked,t.waiting,t.covered);logLine(buf);
     t.frames=t.off=t.hidden=t.blocked=t.waiting=t.covered=0;
    }
-   report=now+10000;waiting=hidden=0;nearby=matched=drawn=blurred=backup=tracked=0;
+   report=now+10000;waiting=hidden=0;nearby=matched=drawn=blurred=backup=tracked=0;sight.shut=0;sightLines=0;sightMicros=0;sightReports=0;
   }
   if(focused&&!coverCount&&held(VK_OEM_6)){drawRect(0,0,1,1,0x101015FF);continue;}
   if(key&&!prev){cycle=(cycle+1)%4;for(auto& t:list)t.check=0;msg=now+2000;}
   prev=key;
-  if(focused&&now<msg&&visibleArea(.04f,.12f,.35f,.04f))drawText(cycle==0?"Modesty 0.22 Lite INI":cycle==1?"Modesty BLUR":cycle==2?"Modesty OFF":"Modesty BARS",.04f,.12f,.025f,0xffffffff,0);
+  if(focused&&now<msg&&visibleArea(.04f,.12f,.35f,.04f))drawText(cycle==0?"Modesty 0.23 Lite INI":cycle==1?"Modesty BLUR":cycle==2?"Modesty OFF":"Modesty BARS",.04f,.12f,.025f,0xffffffff,0);
   if(cycle==2)continue;
   Modes modes=config;
   if(cycle)for(Mode* m:{&modes.special,&modes.women,&modes.lucia})if(*m!=None)*m=cycle==1?Blur:Bars;
 
   updateCamera();
+  sight.newFrame();if(diagnostic)diagUsed=false;
   auto me=PLAYER::PLAYER_PED_ID();
   if(!me.valid()||!ENTITY::DOES_ENTITY_EXIST(me)){list.clear();continue;}
   startSamples();

@@ -3,7 +3,7 @@
 <img width="1280" height="720" alt="image" src="https://github.com/user-attachments/assets/2a4e4eda-0737-4725-b9cd-b2565a9936aa" />
 
 
-**v0.22 | GTA VI story mode | Windows x64 | ViceHook 0.16.0**
+**v0.23 | GTA VI story mode | Windows x64 | ViceHook 0.16.0**
 
 Modesty draws a blur or censorship bars over nudists, club dancers and female characters in GTA VI story mode. The three groups have separate settings, so Lucia can be left alone while other women stay blurred.
 
@@ -14,13 +14,15 @@ Modesty draws a blur or censorship bars over nudists, club dancers and female ch
 
 ## Settings
 
-Each key in Modesty.ini accepts `blur`, `bars` or `none`.
+Three keys in Modesty.ini accept `blur`, `bars` or `none`.
 
 | Key | Applies to |
 | --- | --- |
 | State | Nudists and the dancers at the strip club and Nine1Nine. |
 | Women | All other female pedestrians. |
 | Lucia | Lucia, including when playable. |
+
+`Lower` is how much further each bar reaches down, in percent of the mask (0 to 50, 0 by default). Raise it if a bar still ends above what it should cover. `Debug=1` outlines each mask and marks the bones the bars are placed from, for adjusting them from a picture.
 
 ## Controls
 
@@ -30,7 +32,7 @@ Each key in Modesty.ini accepts `blur`, `bars` or `none`.
 | ] | Hold for full-screen cover while the game is focused. |
 | Insert | Reload plugins after changing settings. |
 
-Nothing is drawn on the pause menu or the map. Blur never falls back to bars, and a mask that would overlap another app's window is skipped.
+Nothing is drawn on the pause menu or the map. Blur never falls back to bars, and a mask that would overlap another app's window is skipped. In bars mode the lower bar also reaches the body's projected feet, so camera pitch and yaw extend the covered area. A mask is not drawn across a wall, door or other solid map object between the camera and the body: the chest and hips are checked separately, at several points across each part, so a pole or small prop in front of one point does not hide someone in view, and glass or see-through surfaces do not count as walls.
 
 ## Building and testing
 

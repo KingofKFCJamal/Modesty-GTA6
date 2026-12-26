@@ -14,6 +14,11 @@ static Mode readMode(const std::wstring& file,const wchar_t* key=L"State",Mode f
  GetPrivateProfileStringW(L"Modesty",key,L"",s,64,file.c_str());
  return !_wcsicmp(s,L"blur")?Blur:!_wcsicmp(s,L"none")?None:!_wcsicmp(s,L"bars")?Bars:fallback;
 }
+// A whole-number key read as a share: Lower=8 is .08.
+static float readShare(const std::wstring& file,const wchar_t* key,float fallback){
+ long value=static_cast<long>(GetPrivateProfileIntW(L"Modesty",key,LONG(fallback*100),file.c_str()));
+ return std::clamp(value,0L,50L)/100.f;
+}
 constexpr int nx=12,ny=20;
 static uint32_t smooth(const uint32_t* pixels,int x,int y){
  unsigned r=0,g=0,b=0;
@@ -231,11 +236,27 @@ struct Modes {
   return specialModel?special:female?women:None;
  }
 };
-static Mode renderMask(Mode mode, Sample& cache,float l,float t,float w,float h){
+// Which bars the camera has a line to; Both when it has not been asked.
+constexpr int Chest=1,Hips=2,Both=Chest|Hips;
+// How much further each bar reaches down, as a share of the mask: Modesty.ini's Lower.
+static float lower;
+// Where the bars sit in the mask, from its top. The chest bar reaches to below the bust and the
+// hips bar from the waist to well below the crotch, leaving a strip of waist between them. The
+// body ends lower than the bones the mask is placed from, most of all when it leans towards the
+// camera, and never by under four pixels.
+constexpr float chestTop=.12f,chestBottom=.58f,hipsTop=.60f,hipsBottom=.92f;
+static Mode renderMask(Mode mode, Sample& cache,float l,float t,float w,float h,int parts=Both,float barFloor=-1.f){
  if(mode==Blur)return blurArea(cache,l,t,w,h)?Blur:None;
  if(mode==Bars){
-  drawRect(l,t+h*.12f,w,h*.26f,0x101015FF);
-  drawRect(l,t+h*.43f,w,h*.27f,0x101015FF);
+  if(!parts)return None;
+  LONG pixels=client.bottom-client.top;
+  float reach=std::max(pixels>0?4.f/pixels:0.f,lower*h);
+  if(parts&Chest)drawRect(l,t+h*chestTop,w,h*(chestBottom-chestTop)+reach,0x101015FF);
+  if(parts&Hips){
+   float bottom=t+h*hipsBottom+reach;
+   if(barFloor>bottom)bottom=std::min(1.f,barFloor);
+   drawRect(l,t+h*hipsTop,w,bottom-(t+h*hipsTop),0x101015FF);
+  }
  }
  return mode;
 }
